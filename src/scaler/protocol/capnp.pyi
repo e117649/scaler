@@ -174,6 +174,7 @@ class Task(BaseMessage):
         type: Any
         data: bytes
         keyword: str
+        shared: bool
 
         class ArgumentType(IntEnum):
             task = 0
