@@ -36,7 +36,7 @@ DEFAULT_MAX_RETRY_TIMES: int = 8
 DEFAULT_INIT_RETRY_DELAY: int = 100  # milliseconds
 
 # YMQ wire-protocol constants (mirror src/cpp/scaler/ymq/configuration.h).
-MAGIC_STRING: bytes = b"YMQ\x02"
+MAGIC_STRING: bytes = b"YMQ\x03"
 _HEADER_FORMAT: str = "<Q"  # uint64_t little-endian, matches C++ ``Header``
 _HEADER_SIZE: int = struct.calcsize(_HEADER_FORMAT)
 
