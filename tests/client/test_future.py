@@ -6,7 +6,7 @@ import unittest
 from concurrent.futures import CancelledError, Future, InvalidStateError, TimeoutError, as_completed
 from queue import SimpleQueue
 from threading import Event
-from typing import Any, Tuple
+from typing import Any, NoReturn, Tuple
 from unittest.mock import Mock
 
 from typing_extensions import override
@@ -67,6 +67,19 @@ class TestFuture(unittest.TestCase):
             )
 
             self.assertEqual(results.get(timeout=RESULT_TIMEOUT_SECONDS), 2.0)
+
+    def test_callback_error_is_ignored(self) -> None:
+        """A callback's exception never reaches the caller, also when the future is already done."""
+
+        def fail(_: ScalerFuture) -> NoReturn:
+            raise ValueError("this callback fails")
+
+        _client_id, future, _connector_agent, _object_buffer = self.__create_mocked_future(future_result=1)
+        future.add_done_callback(fail)
+        future.set_result(1)
+        future.add_done_callback(fail)
+
+        self.assertEqual(future.result(), 1)
 
     def test_as_completed(self) -> None:
         with Client(address=self.address) as client:
