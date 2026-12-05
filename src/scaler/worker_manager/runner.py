@@ -10,6 +10,8 @@ from typing import Callable, Dict, Optional
 from scaler.config.common.security import SecurityConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
 from scaler.config.constants import (
+    NO_LIMIT,
+    UNLIMITED_TASK_CONCURRENCY,
     WORKER_MANAGER_PARENT_DIAL_TIMEOUT_SECONDS,
     WORKER_MANAGER_PARENT_REDIAL_INTERVAL_SECONDS,
     WORKER_MANAGER_PARENT_RELINK_SECONDS,
@@ -148,6 +150,12 @@ class WorkerManagerRunner:
         self._task = self._loop.create_task(self._get_loops())
         await self._task
 
+    def _max_task_concurrency(self) -> int:
+        max_units = self._provisioner.max_units()
+        if max_units == NO_LIMIT:
+            return UNLIMITED_TASK_CONCURRENCY
+        return max_units * self._provisioner.task_concurrency_per_unit()
+
     async def _send_heartbeat(self) -> None:
         if self._connector_parent is None or self._left_parent:
             return  # no dial has started yet, or the parent was told this unit is gone
@@ -155,7 +163,7 @@ class WorkerManagerRunner:
         status = self._unit_controller.get_status()
         await self._connector_parent.send(
             WorkerManagerHeartbeat(
-                maxTaskConcurrency=self._provisioner.max_units() * self._provisioner.task_concurrency_per_unit(),
+                maxTaskConcurrency=self._max_task_concurrency(),
                 capabilities=dict_to_capabilities(self._capabilities),
                 workerManagerID=self._worker_manager_id,
                 activeTaskConcurrency=status.active_task_concurrency,

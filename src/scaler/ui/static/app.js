@@ -28,6 +28,7 @@ var streamFullRows = [];   // row labels (full worker names) for the current pag
 var streamRowManagers = []; // manager color per row, current page
 var streamManagerColors = {}; // manager_id -> color
 var memorySamples = [];    // [time, memory bytes, CPU percent], oldest first, timed by the server's clock
+var UNLIMITED_TASK_CONCURRENCY = 2 ** 32 - 1;  // what a worker manager without a limit advertises
 var memoryServerNow = 0;   // the server's clock when the latest chart update was built
 var memoryReceivedAt = 0;  // performance.now() when that update arrived
 var memoryDrawnAt = 0;     // the chart time the canvas last drew
@@ -476,7 +477,13 @@ function renderManagers() {
         tr.appendChild(tdSeen);
 
         var tdConc = document.createElement("td");
-        tdConc.textContent = m.max_task_concurrency != null ? m.max_task_concurrency : "—";
+        if (m.max_task_concurrency == null) {
+            tdConc.textContent = "—";
+        } else if (m.max_task_concurrency === UNLIMITED_TASK_CONCURRENCY) {
+            tdConc.textContent = "no limit";
+        } else {
+            tdConc.textContent = m.max_task_concurrency;
+        }
         tr.appendChild(tdConc);
 
         var tdWC = document.createElement("td");

@@ -142,6 +142,7 @@ Static counts
 * An entry is ``worker_manager_id:task_concurrency``.
 * Each count is capped at the worker manager's heartbeat ``max_task_concurrency``.
 * A worker manager without an entry gets its heartbeat's ``max_task_concurrency``, as with plain ``static``.
+* A worker manager without a limit (``max_task_concurrency = -1``) needs an entry or ``static:N``: plain ``static`` sends it no command and logs an error.
 * ``static:N`` and a list of counts cannot be combined.
 * A ``worker_manager_id`` in the counts cannot contain ``:``, ``,``, ``[``, ``]``, or ``;``.
 * A negative count or a repeated ``worker_manager_id`` is refused at startup.

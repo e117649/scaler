@@ -9,7 +9,7 @@ class WorkerManagerInfo:
     """Immutable snapshot of a worker manager's state."""
 
     manager_id: WorkerManagerID
-    max_task_concurrency: int  # NO_LIMIT = unlimited
+    max_task_concurrency: int
     worker_count: int
     capabilities: Mapping[str, int]
 

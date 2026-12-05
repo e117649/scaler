@@ -1,6 +1,9 @@
 # sentinel for a quantity or count with no upper limit
 NO_LIMIT = -1
 
+# what a worker manager without a limit advertises: the most that the UInt32 field of its heartbeat holds
+UNLIMITED_TASK_CONCURRENCY = 2**32 - 1
+
 # how long a parent waits for a scheduler or object storage process it started to listen
 READINESS_TIMEOUT_SECONDS = 30
 

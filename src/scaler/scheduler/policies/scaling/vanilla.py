@@ -2,7 +2,7 @@ import logging
 from math import ceil
 from typing import Dict, List, Mapping, Tuple
 
-from scaler.config.constants import NO_LIMIT, VANILLA_LOWER_TASK_RATIO, VANILLA_UPPER_TASK_RATIO
+from scaler.config.constants import VANILLA_LOWER_TASK_RATIO, VANILLA_UPPER_TASK_RATIO
 from scaler.protocol.capnp import WorkerManagerCommand
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.types import WorkerManagerBounds
@@ -86,14 +86,10 @@ def ratio_target(current: int, task_count: int, worker_count: int, floor_held: i
 
 
 def clamp_to_bounds(desired: int, bounds: WorkerManagerBounds, advertised_max_task_concurrency: int) -> int:
-    """Keep `desired` within `bounds`, whose cap never exceeds the manager's advertised maximum (NO_LIMIT: none)."""
-    caps = [
-        cap for cap in (bounds.max_task_concurrency, advertised_max_task_concurrency) if cap not in (None, NO_LIMIT)
-    ]
-    if not caps:
-        return max(bounds.min_task_concurrency, desired)
-
-    cap = min(caps)
+    """Keep `desired` within `bounds`, whose cap never exceeds the manager's advertised maximum."""
+    cap = advertised_max_task_concurrency
+    if bounds.max_task_concurrency is not None:
+        cap = min(bounds.max_task_concurrency, cap)
     return max(min(bounds.min_task_concurrency, cap), min(desired, cap))
 
 

@@ -38,7 +38,7 @@ class _WorkerManagerHolder:
     source: bytes  # network identity (ZMQ/YMQ socket address)
     last_seen_at: float  # time.monotonic() of last heartbeat
     capabilities: Dict[str, int]
-    max_task_concurrency: int  # NO_LIMIT = unlimited
+    max_task_concurrency: int
     units: UnitCounts
 
 

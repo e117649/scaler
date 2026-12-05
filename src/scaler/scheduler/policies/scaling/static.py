@@ -1,10 +1,14 @@
+import logging
 from typing import Dict, List, Optional
 
+from scaler.config.constants import UNLIMITED_TASK_CONCURRENCY
 from scaler.protocol.capnp import WorkerManagerCommand
 from scaler.scheduler.policies.scaling.mixins import ScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_set_desired_command
 from scaler.scheduler.types import ClusterState
 from scaler.utility.identifiers import WorkerManagerID
+
+logger = logging.getLogger(__name__)
 
 
 class StaticScalingPolicy(ScalingPolicy):
@@ -28,4 +32,7 @@ class StaticScalingPolicy(ScalingPolicy):
         task_concurrency = self._task_concurrency_by_manager.get(worker_manager_id, self._task_concurrency)
         if task_concurrency is not None:
             desired = min(task_concurrency, desired)
+        if desired == UNLIMITED_TASK_CONCURRENCY:
+            logger.error(f"{worker_manager_id!r} has no limit: static scaling needs a task concurrency for it")
+            return []
         return [build_set_desired_command([({}, desired)])]

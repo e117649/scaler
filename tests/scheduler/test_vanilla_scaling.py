@@ -3,6 +3,7 @@ from typing import Dict, List, Optional
 
 from typing_extensions import override
 
+from scaler.config.constants import UNLIMITED_TASK_CONCURRENCY
 from scaler.protocol.capnp import Resource, Task, WorkerHeartbeat, WorkerManagerCommand, WorkerState
 from scaler.scheduler.policies.scaling.types import WorkerManagerBounds
 from scaler.scheduler.policies.scaling.utility import build_cluster_state
@@ -152,8 +153,8 @@ class TestClampToBounds(unittest.TestCase):
             (500, WorkerManagerBounds(3), 100, 3),  # the bounds' cap wins below the advertised maximum
             (500, WorkerManagerBounds(None), 4, 4),  # without a cap in the bounds, the advertised maximum caps
             (0, WorkerManagerBounds(8, 8), 4, 4),  # a floor above the advertised maximum asks for that maximum
-            (500, WorkerManagerBounds(None, 2), -1, 500),  # no cap anywhere
-            (0, WorkerManagerBounds(None, 2), -1, 2),  # a floor without a cap
+            (500, WorkerManagerBounds(None, 2), UNLIMITED_TASK_CONCURRENCY, 500),  # no cap anywhere
+            (0, WorkerManagerBounds(None, 2), UNLIMITED_TASK_CONCURRENCY, 2),  # a floor without a cap
         )
         for desired, bounds, advertised_max, clamped in cases:
             with self.subTest(desired=desired, bounds=bounds, advertised_max=advertised_max):

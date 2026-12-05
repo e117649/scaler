@@ -15,7 +15,7 @@ from scaler.cluster.scheduler import SchedulerProcess
 from scaler.config.common.logging import LoggingConfig
 from scaler.config.common.worker import WorkerConfig
 from scaler.config.common.worker_manager import WorkerManagerConfig
-from scaler.config.constants import NO_LIMIT
+from scaler.config.constants import UNLIMITED_TASK_CONCURRENCY
 from scaler.config.defaults import (
     DEFAULT_CLIENT_TIMEOUT_SECONDS,
     DEFAULT_GARBAGE_COLLECT_INTERVAL_SECONDS,
@@ -482,7 +482,12 @@ class TestWorkerManagerControllerStatus(unittest.IsolatedAsyncioTestCase):
         self.worker_controller.get_workers_by_manager_id.return_value = list[WorkerID]()
         controller.register(binder, task_controller, self.worker_controller)
 
-        for advertised_max, desired in ((NO_LIMIT, 1), (0, 0), (3, 1), (NO_LIMIT, 1)):
+        for advertised_max, desired in (
+            (UNLIMITED_TASK_CONCURRENCY, 1),
+            (0, 0),
+            (3, 1),
+            (UNLIMITED_TASK_CONCURRENCY, 1),
+        ):
             with self.subTest(advertised_max=advertised_max):
                 binder.send.reset_mock()
                 holder = controller._managers.get(manager_id)

@@ -2,6 +2,7 @@ import unittest
 from typing import Optional
 from unittest.mock import patch
 
+from scaler.config.constants import UNLIMITED_TASK_CONCURRENCY
 from scaler.scheduler.policies.scaling.static import StaticScalingPolicy
 from scaler.scheduler.policies.scaling.utility import build_set_desired_command
 from scaler.scheduler.policies.utility import create_policies
@@ -38,6 +39,17 @@ class TestStaticScalingPolicy(unittest.TestCase):
         ) as build_command:
             self.assertEqual(_desired_task_concurrency(StaticScalingPolicy(None, {}), max_task_concurrency=0), 0)
         build_command.assert_called_once_with([({}, 0)])
+
+    def test_an_unlimited_manager_needs_a_count(self) -> None:
+        """Without a count there is no maximum to run, so the manager is asked for nothing."""
+        manager_id = WorkerManagerID(b"manager")
+        info = WorkerManagerInfo(manager_id, UNLIMITED_TASK_CONCURRENCY, worker_count=0, capabilities={})
+        state = ClusterState(n_tasks=0, n_workers=0, n_draining_workers=0, managers={manager_id: info})
+        with self.assertLogs("scaler.scheduler.policies.scaling.static", level="ERROR"):
+            self.assertEqual(StaticScalingPolicy(None, {}).get_scaling_commands(manager_id, state), [])
+
+        policy = StaticScalingPolicy(3, {})
+        self.assertEqual(_desired_task_concurrency(policy, max_task_concurrency=UNLIMITED_TASK_CONCURRENCY), 3)
 
     def test_argument_sets_the_count(self) -> None:
         self.assertEqual(_desired_task_concurrency(StaticScalingPolicy(3, {})), 3)

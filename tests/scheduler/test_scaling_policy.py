@@ -3,7 +3,7 @@ from typing import Dict, Optional
 
 from typing_extensions import override
 
-from scaler.config.constants import NO_LIMIT
+from scaler.config.constants import UNLIMITED_TASK_CONCURRENCY
 from scaler.scheduler.policies.scaling.capability import CapabilityScalingPolicy
 from scaler.scheduler.policies.scaling.vanilla import VanillaScalingPolicy
 from scaler.scheduler.types import ClusterState, WorkerManagerInfo
@@ -17,7 +17,10 @@ CAPABILITY_LOGGER = "scaler.scheduler.policies.scaling.capability"
 
 def _info(manager_id: WorkerManagerID = MANAGER_ID, worker_count: int = 1) -> WorkerManagerInfo:
     return WorkerManagerInfo(
-        manager_id=manager_id, max_task_concurrency=NO_LIMIT, worker_count=worker_count, capabilities={}
+        manager_id=manager_id,
+        max_task_concurrency=UNLIMITED_TASK_CONCURRENCY,
+        worker_count=worker_count,
+        capabilities={},
     )
 
 
