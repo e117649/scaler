@@ -4,7 +4,7 @@ import logging
 import sys
 import threading
 from collections import Counter
-from inspect import signature
+from contextlib import suppress
 from types import TracebackType
 from typing import Any, Callable, Dict, Iterable, List, Mapping, Optional, Self, Tuple, Type, TypeVar, Union
 
@@ -61,6 +61,7 @@ class Client:
     def __init__(
         self,
         address: Optional[str] = None,
+        *,
         profiling: bool = False,
         timeout_seconds: int = DEFAULT_CLIENT_TIMEOUT_SECONDS,
         heartbeat_interval_seconds: int = DEFAULT_HEARTBEAT_INTERVAL_SECONDS,
@@ -76,7 +77,7 @@ class Client:
         :param address: Address of Scheduler to submit work to. If None, will attempt to auto-detect
                        when running inside a worker context.
         :type address: Optional[str]
-        :param profiling: If True, the returned futures will have the `task_duration()` property enabled.
+        :param profiling: No effect: every task is profiled, see `ScalerFuture.profiling_info()`.
         :type profiling: bool
         :param timeout_seconds: Seconds until heartbeat times out
         :type timeout_seconds: int
@@ -164,6 +165,7 @@ class Client:
             serializer=self._serializer,
             connector_agent=self._connector_agent,
             object_buffer=self._object_buffer,
+            bridge=self._bridge,
         )
 
     @property
@@ -229,7 +231,7 @@ class Client:
             capabilities=state["capabilities"],
         )
 
-    def submit(self, fn: Callable[..., Any], *args: Any, **kwargs: Any) -> ScalerFuture:
+    def submit(self, fn: Callable[..., _T], /, *args: Any, **kwargs: Any) -> ScalerFuture[_T]:
         """
         Submit a single task (function with arguments) to the scheduler, and return a future.
 
@@ -247,12 +249,13 @@ class Client:
 
     def submit_verbose(
         self,
-        fn: Callable[..., Any],
+        fn: Callable[..., _T],
         args: Tuple[Any, ...],
         kwargs: Dict[str, Any],
+        *,
         capabilities: Optional[Dict[str, int]] = None,
         reserialize: bool = False,
-    ) -> ScalerFuture:
+    ) -> ScalerFuture[_T]:
         """
         Submit a single task (function with arguments) to the scheduler, and return a future. Possibly route the task to
         specific workers.
@@ -277,10 +280,8 @@ class Client:
         self.__assert_client_not_stopped()
 
         function_object_id = self._object_buffer.buffer_send_function(fn).object_id
-        all_args = Client.__convert_kwargs_to_args(fn, args, kwargs)
-
         task, future = self.__submit(
-            function_object_id, all_args, delayed=True, capabilities=capabilities, reserialize=reserialize
+            function_object_id, args, kwargs, delayed=True, capabilities=capabilities, reserialize=reserialize
         )
 
         self._object_buffer.commit_send_objects()
@@ -331,6 +332,7 @@ class Client:
         self,
         fn: Callable[..., _T],
         iterable: Iterable[Iterable[Any]],
+        *,
         capabilities: Optional[Dict[str, int]] = None,
         reserialize: bool = False,
     ) -> List[_T]:
@@ -366,37 +368,36 @@ class Client:
         self.__assert_client_not_stopped()
 
         function_object_id = self._object_buffer.buffer_send_function(fn).object_id
-        tasks, futures = zip(
-            *[
-                self.__submit(
-                    function_object_id, args, delayed=False, capabilities=capabilities, reserialize=reserialize
-                )
-                for args in iterable_list
-            ]
-        )
+        submissions = [
+            self.__submit(
+                function_object_id, args, {}, delayed=False, capabilities=capabilities, reserialize=reserialize
+            )
+            for args in iterable_list
+        ]
 
         self._object_buffer.commit_send_objects()
         assert self._connector_agent is not None
-        for task in tasks:
+        for task, _ in submissions:
             self._connector_agent.send(task)
 
         try:
-            results = [fut.result() for fut in futures]
-        except Exception as e:
-            logger.exception(f"Error occured during scaler client.starmap:\n{e}")
-            self.disconnect()
-            raise e
-
-        return results
+            return [future.result() for _, future in submissions]
+        except BaseException:
+            # As Executor.map() does: nobody can read the other results anymore. Nobody needs the scheduler's answers.
+            for _, future in submissions:
+                with suppress(TimeoutError):
+                    future.cancel(timeout=0)
+            raise
 
     def get(
         self,
         graph: Mapping[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]],
         keys: List[str],
+        *,
         block: bool = True,
         capabilities: Optional[Dict[str, int]] = None,
         reserialize: bool = False,
-    ) -> Dict[str, Union[Any, ScalerFuture]]:
+    ) -> Dict[str, Union[Any, ScalerFuture[Any]]]:
         """
         .. code-block:: python
            :linenos:
@@ -474,14 +475,7 @@ class Client:
             # just return futures
             return futures
 
-        try:
-            results = {k: v.result() for k, v in futures.items()}
-        except Exception as e:
-            logger.exception(f"error happened when do scaler client.get:\n{e}")
-            self.disconnect()
-            raise e
-
-        return results
+        return {key: future.result() for key, future in futures.items()}
 
     def send_object(self, obj: Any, name: Optional[str] = None) -> ObjectReference:
         """
@@ -593,26 +587,36 @@ class Client:
         self,
         function_object_id: ObjectID,
         args: Tuple[Any, ...],
+        kwargs: Dict[str, Any],
         delayed: bool,
         capabilities: Optional[Dict[str, int]],
         reserialize: bool,
-    ) -> Tuple[Task, ScalerFuture]:
+    ) -> Tuple[Task, ScalerFuture[Any]]:
         task_id = TaskID.generate_task_id()
 
         if capabilities is None:
             capabilities = self._capabilities
 
-        function_args: List[Union[ObjectID, TaskID]] = []
-        for arg in args:
+        function_args: List[Task.Argument] = []
+        for keyword, arg in [*(("", arg) for arg in args), *kwargs.items()]:
             if isinstance(arg, ObjectReference):
                 if not self._object_buffer.is_valid_object_id(arg.object_id):
                     raise MissingObjects(f"unknown object: {arg.object_id!r}.")
 
-                function_args.append(arg.object_id)
+                object_id = arg.object_id
             else:
-                function_args.append(
-                    self._object_buffer.buffer_send_object(arg, None, reserialize=reserialize, dedup=True).object_id
+                object_id = self._object_buffer.buffer_send_object(
+                    arg, None, reserialize=reserialize, dedup=True
+                ).object_id
+
+            function_args.append(
+                Task.Argument(
+                    type=Task.Argument.ArgumentType.objectID,
+                    data=object_id,
+                    keyword=keyword,
+                    shared=Client.__is_shared(arg),
                 )
+            )
 
         task_flags_bytes = self.__get_task_flags().serialize()
 
@@ -621,9 +625,7 @@ class Client:
             source=self._identity,
             metadata=task_flags_bytes,
             funcObjectId=function_object_id,
-            functionArgs=[
-                Task.Argument(type=Task.Argument.ArgumentType.objectID, data=argument) for argument in function_args
-            ],
+            functionArgs=function_args,
             capabilities=dict_to_capabilities(capabilities),
         )
 
@@ -632,33 +634,9 @@ class Client:
         return task, future
 
     @staticmethod
-    def __convert_kwargs_to_args(
-        fn: Callable[..., Any], args: Tuple[Any, ...], kwargs: Dict[str, Any]
-    ) -> Tuple[Any, ...]:
-        all_params = [p for p in signature(fn).parameters.values()]
-
-        params = [p for p in all_params if p.kind in {p.POSITIONAL_ONLY, p.POSITIONAL_OR_KEYWORD}]
-
-        if len(args) >= len(params):
-            return args
-
-        number_of_required = len([p for p in params if p.default is p.empty])
-
-        args_list = list(args)
-        kwargs = kwargs.copy()
-        kwargs.update({p.name: p.default for p in all_params if p.kind == p.KEYWORD_ONLY if p.default != p.empty})
-
-        for p in params[len(args_list) : number_of_required]:
-            try:
-                args_list.append(kwargs.pop(p.name))
-            except KeyError:
-                missing = tuple(p.name for p in params[len(args_list) : number_of_required])
-                raise TypeError(f"{fn} missing {len(missing)} arguments: {missing}")
-
-        for p in params[len(args_list) :]:
-            args_list.append(kwargs.pop(p.name, p.default))
-
-        return tuple(args_list)
+    def __is_shared(arg: Any) -> bool:
+        """Whether the tasks of a processor share the argument, where each gets its own copy otherwise."""
+        return isinstance(arg, (ObjectReference, Client))  # a client connects again for every copy
 
     def __split_data_and_graph(
         self, graph: Dict[str, Union[Any, Tuple[Union[Callable[..., Any], str], ...]]], reserialize: bool
@@ -713,7 +691,7 @@ class Client:
         keys: List[str],
         block: bool,
         capabilities: Dict[str, int],
-    ) -> Tuple[GraphTask, Dict[str, ScalerFuture], Dict[str, ScalerFuture]]:
+    ) -> Tuple[GraphTask, Dict[str, ScalerFuture[Any]], Dict[str, ScalerFuture[Any]]]:
         graph_task_id = TaskID.generate_task_id()
 
         node_name_to_task_id = {node_name: TaskID.generate_task_id() for node_name in call_graph.keys()}
@@ -726,34 +704,27 @@ class Client:
             task_id = node_name_to_task_id[node_name]
             function_cache = self._object_buffer.buffer_send_function(node.func)
 
-            arguments: List[Union[TaskID, ObjectID]] = []
+            arguments: List[Task.Argument] = []
             for arg in node.args:
-                assert arg in call_graph or arg in node_name_to_arguments
-
                 if arg in call_graph:
-                    arguments.append(TaskID(node_name_to_task_id[arg]))
-                elif arg in node_name_to_arguments:
-                    argument, _ = node_name_to_arguments[arg]
-                    arguments.append(argument)
-                else:
-                    raise ValueError("Not possible")
+                    arguments.append(
+                        Task.Argument(type=Task.Argument.ArgumentType.task, data=node_name_to_task_id[arg])
+                    )
+                    continue
+
+                object_id, data = node_name_to_arguments[arg]
+                arguments.append(
+                    Task.Argument(
+                        type=Task.Argument.ArgumentType.objectID, data=object_id, shared=Client.__is_shared(data)
+                    )
+                )
 
             task_id_to_tasks[task_id] = Task(
                 taskId=task_id,
                 source=self._identity,
                 metadata=task_flags_bytes,
                 funcObjectId=function_cache.object_id,
-                functionArgs=[
-                    Task.Argument(
-                        type=(
-                            Task.Argument.ArgumentType.task
-                            if isinstance(argument, TaskID)
-                            else Task.Argument.ArgumentType.objectID
-                        ),
-                        data=argument,
-                    )
-                    for argument in arguments
-                ],
+                functionArgs=arguments,
                 capabilities=dict_to_capabilities(capabilities),
             )
 
@@ -772,7 +743,7 @@ class Client:
 
             elif key in node_name_to_arguments:
                 argument, data = node_name_to_arguments[key]
-                future: ScalerFuture = self._future_factory(
+                future: ScalerFuture[Any] = self._future_factory(
                     task=Task(
                         taskId=TaskID.generate_task_id(),
                         source=self._identity,
