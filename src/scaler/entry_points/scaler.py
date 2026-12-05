@@ -15,6 +15,7 @@ from scaler.cluster.readiness import wait_for_ready_report
 from scaler.config.config_class import ConfigClass
 from scaler.config.section.aws_hpc_worker_manager import AWSBatchWorkerManagerConfig
 from scaler.config.section.ecs_worker_manager import ECSWorkerManagerConfig
+from scaler.config.section.eks_worker_manager import EKSWorkerManagerConfig
 from scaler.config.section.native_worker_manager import NativeWorkerManagerConfig
 from scaler.config.section.object_storage_server import ObjectStorageServerConfig
 from scaler.config.section.oci_hpc_worker_manager import OCIHPCWorkerManagerConfig
@@ -90,6 +91,10 @@ def _run_worker_manager(config: WorkerManagerUnion) -> None:
         from scaler.worker_manager.proxy.oci.worker_manager import OCIJobsWorkerManager
 
         OCIJobsWorkerManager(config).run()
+    elif isinstance(config, EKSWorkerManagerConfig):
+        from scaler.worker_manager.cloud.eks.worker_manager import EKSWorkerManager
+
+        EKSWorkerManager(config).run()
 
 
 def _run_gui(config: WebGUIConfig) -> None:
