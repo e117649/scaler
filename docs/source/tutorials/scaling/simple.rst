@@ -126,6 +126,7 @@ The ``scaling`` option controls how worker capacity grows or shrinks.
 
   * Capability-aware autoscaling for heterogeneous clusters.
   * Groups demand by capability and scales per capability group.
+  * A worker manager serves a group when it offers each of the group's capabilities, by name only (``gpu``) or with at least the requested value (``gpu=2`` serves a request for ``gpu: 1``).
   * Scale up when ``tasks / capable_workers > 5``.
   * Scale down when ``tasks / capable_workers < 0.5``.
 
