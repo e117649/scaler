@@ -1,4 +1,5 @@
 import asyncio
+import time
 import unittest
 from typing import Dict, Optional
 
@@ -46,6 +47,10 @@ class TestEKSFleetController(unittest.IsolatedAsyncioTestCase):
 
     async def _sync(self) -> None:
         """Run one routine as if the sync interval had passed, and wait for the sync it starts."""
+        # the read starts after the test's heartbeats: Windows' time.monotonic() advances every 15.6 ms
+        called_at = time.monotonic()
+        while time.monotonic() == called_at:
+            await asyncio.sleep(0)
         self.controller._sync_not_before = 0.0
         await self.controller.routine()
         while self.controller._sync_task is not None:
