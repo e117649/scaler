@@ -2,12 +2,12 @@ import base64
 import datetime
 import json
 import logging
-import shlex
 import subprocess
 from typing import Dict, Optional, Tuple
 
 import boto3
 import botocore.config
+from botocore.compat import compat_shell_split
 from botocore.model import ServiceId
 from botocore.signers import RequestSigner
 
@@ -111,7 +111,7 @@ def _run_credentials_command(command: str) -> Tuple[str, str, Optional[str], Opt
     """Run the command, and read its output in the credential_process format of the AWS CLI."""
     try:
         completed = subprocess.run(
-            shlex.split(command),
+            compat_shell_split(command),  # the AWS CLI's split of credential_process: keeps Windows paths
             capture_output=True,
             text=True,
             timeout=WORKER_MANAGER_EKS_CREDENTIALS_COMMAND_TIMEOUT_SECONDS,
