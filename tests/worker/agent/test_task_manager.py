@@ -12,7 +12,6 @@ from scaler.worker.agent.task_manager import VanillaTaskManager, _TaskState, _Ta
 
 NEXT_TIMEOUT_SECONDS = 1
 SETTLE_SECONDS = 0.01  # long enough for a routine that is not blocked to run
-TASK_TIMEOUT_SECONDS = 10
 LOW_PRIORITY = 0
 HIGH_PRIORITY = 3
 
@@ -95,7 +94,7 @@ class TestTaskSentAgain(unittest.IsolatedAsyncioTestCase):
         processor_manager.on_task = AsyncMock(side_effect=self.__start)
 
         self.connector = AsyncMock()
-        self.task_manager = VanillaTaskManager(task_timeout_seconds=TASK_TIMEOUT_SECONDS, on_drained=MagicMock())
+        self.task_manager = VanillaTaskManager(on_drained=MagicMock())
         self.task_manager.register(connector=self.connector, processor_manager=processor_manager)
 
     def __start(self, task: Task) -> None:
