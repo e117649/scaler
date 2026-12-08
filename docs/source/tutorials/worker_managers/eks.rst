@@ -161,6 +161,7 @@ The Worker Manager
   The last pod may go past the cap, as with the other worker managers.
   When every Deployment has ``scaler/max-units``, the worker manager tells the scheduler the smaller of this cap and the workers of all the capped pods.
 * The worker manager can run in the cluster, as a Deployment of 1 replica behind the Service the pods dial, ``scaler-worker-manager`` in the example above.
+  With ``liveness_file`` and the liveness probe of :doc:`common_parameters`, Kubernetes restarts a worker manager that hangs.
 * A SIGTERM stops the worker manager alone: its pods keep their tasks for ``unit_timeout_seconds``, and dial the next worker manager.
 
 Permissions
