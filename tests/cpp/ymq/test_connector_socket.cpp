@@ -427,7 +427,8 @@ TEST_P(YMQConnectorSocketTest, ShutdownWithStalledPeer)
                       loop,
                       listenAddress,
                       [&stalledPeer](scaler::ymq::internal::Client client) {
-                          stalledPeer.connect(std::move(client), scaler::ymq::tcpAcceptedKeepAliveDelaySeconds);
+                          // The dialer's delay: when the linger's reset is lost, keep-alive alone ends the peer's wait.
+                          stalledPeer.connect(std::move(client), scaler::ymq::tcpKeepAliveDelaySeconds);
                       })
                       .value();
 
