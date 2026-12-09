@@ -63,7 +63,6 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         heartbeat_interval_seconds: int,
         garbage_collect_interval_seconds: int,
         trim_memory_threshold_bytes: int,
-        task_timeout_seconds: int,
         death_timeout_seconds: int,
         hard_processor_suspend: bool,
         logging_paths: Tuple[str, ...],
@@ -97,7 +96,6 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         self._heartbeat_interval_seconds = heartbeat_interval_seconds
         self._garbage_collect_interval_seconds = garbage_collect_interval_seconds
         self._trim_memory_threshold_bytes = trim_memory_threshold_bytes
-        self._task_timeout_seconds = task_timeout_seconds
         self._death_timeout_seconds = death_timeout_seconds
         self._hard_processor_suspend = hard_processor_suspend
 
@@ -199,9 +197,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
 
         self._backend = get_network_backend_from_env(io_threads=self._io_threads)
 
-        self._address_internal = self._backend.create_internal_address(
-            f"scaler_worker_{uuid.uuid4().hex}", same_process=False
-        )
+        self._address_internal = self._backend.create_internal_address(f"scaler_worker_{uuid.uuid4().hex}")
 
         self._connector_external = self._backend.create_async_connector(
             identity=self._ident, callback=self.__on_receive_external
@@ -227,9 +223,7 @@ class Worker(multiprocessing.get_context("spawn").Process):  # type: ignore
         )
 
         self._profiling_manager = VanillaProfilingManager()
-        self._task_manager = VanillaTaskManager(
-            task_timeout_seconds=self._task_timeout_seconds, on_drained=self.__on_drained
-        )
+        self._task_manager = VanillaTaskManager(on_drained=self.__on_drained)
         self._timeout_manager = VanillaTimeoutManager(
             death_timeout_seconds=self._death_timeout_seconds, on_timeout=self.__on_scheduler_timeout
         )

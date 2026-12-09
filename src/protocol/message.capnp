@@ -17,6 +17,8 @@ struct Task {
     struct Argument {
         type @0 :ArgumentType;
         data @1 :Data;
+        keyword @2 :Text;   # the parameter that takes this argument, empty for a positional argument
+        shared @3 :Bool;    # the tasks of a processor get the same object, otherwise each gets its own copy
 
         enum ArgumentType {
             task @0;
@@ -96,7 +98,7 @@ struct WorkerHeartbeatEcho {
 }
 
 struct WorkerManagerHeartbeat {
-    maxTaskConcurrency @0 :UInt32;
+    maxTaskConcurrency @0 :Int32;      # -1 for no limit
     capabilities @1 :List(CommonType.TaskCapability);
     workerManagerID @2 :Data;
     activeTaskConcurrency @3 :UInt32;  # task slots of the units that serve

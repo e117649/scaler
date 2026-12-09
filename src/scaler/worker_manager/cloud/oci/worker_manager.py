@@ -19,6 +19,7 @@ from scaler.worker_manager.cloud.child_command import (
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import UnitController
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,9 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
             raise RuntimeError(f"failed to delete OCI Container Instance {handle[-20:]}")
         logger.info(f"stopped OCI Container Instance {handle[-20:]}")
 
+    def has_unit_exited(self, handle: UnitHandle) -> bool:
+        return False  # a lost container instance says nothing: the unit timeout catches it
+
     def max_units(self) -> int:
         return self._max_instances
 
@@ -93,7 +97,6 @@ class OCIInstancesWorkerProvisioner(UnitProvisioner):
 --worker-manager-id {config.worker_manager_config.worker_manager_id} \
 --per-worker-task-queue-size {worker_config.per_worker_task_queue_size} \
 --heartbeat-interval-seconds {worker_config.heartbeat_interval_seconds} \
---task-timeout-seconds {worker_config.task_timeout_seconds} \
 --garbage-collect-interval-seconds {worker_config.garbage_collect_interval_seconds} \
 --death-timeout-seconds {worker_config.death_timeout_seconds} \
 --trim-memory-threshold-bytes {worker_config.trim_memory_threshold_bytes} \
@@ -198,9 +201,10 @@ class OCIInstancesWorkerManager:
             name="worker_manager_oci_raw",
             worker_manager_config=config.worker_manager_config,
             heartbeat_interval_seconds=config.worker_config.heartbeat_interval_seconds,
-            capabilities=config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=lambda children_address: OCIInstancesWorkerProvisioner(
-                config, max_instances, children_address
+            create_fleet_controller=lambda children_address: UnitController(
+                OCIInstancesWorkerProvisioner(config, max_instances, children_address),
+                config.worker_config.per_worker_capabilities.capabilities,
+                config.worker_manager_config,
             ),
             children_address=children_address,
             io_threads=config.worker_config.io_threads,

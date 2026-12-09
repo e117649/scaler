@@ -9,7 +9,7 @@ namespace scaler {
 namespace ymq {
 
 // Expect all connections to start with this string.
-constexpr std::array<uint8_t, 4> magicString {'Y', 'M', 'Q', 2};
+constexpr std::array<uint8_t, 4> magicString {'Y', 'M', 'Q', 3};
 
 constexpr size_t defaultClientMaxRetryTimes = 8;
 constexpr std::chrono::milliseconds defaultClientInitRetryDelay {100};
@@ -28,6 +28,9 @@ constexpr size_t maxWriteBufferSize = 256ULL * 1024ULL * 1024ULL;  // 256 MB
 // load balancer) that dropped the flow goes unnoticed until that final write, which fails after the work it
 // carries can no longer be reproduced. Well under the idle timeouts such devices commonly enforce.
 constexpr unsigned int tcpKeepAliveDelaySeconds = 30;
+
+// Plus libuv's 10 probes 1 s apart: 15 minutes, about as long as Linux resends what the peer sent during a cut.
+constexpr unsigned int tcpAcceptedKeepAliveDelaySeconds = 890;
 
 // How long a graceful shutdown waits for the remote to read the queued writes before dropping them and closing.
 constexpr std::chrono::seconds shutdownLingerTimeout {5};

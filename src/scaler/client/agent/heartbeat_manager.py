@@ -11,9 +11,11 @@ except ModuleNotFoundError:
     psutil = None
 
 from scaler.client.agent.mixins import HeartbeatManager, ObjectManager
+from scaler.config.constants import HEARTBEAT_ECHO_TIMEOUT_SECONDS
 from scaler.config.types.address import AddressConfig, SocketType
 from scaler.io.mixins import AsyncConnector
 from scaler.protocol.capnp import ClientHeartbeat, ClientHeartbeatEcho, Resource
+from scaler.utility.exceptions import DisconnectedError
 from scaler.utility.mixins import Looper
 from scaler.utility.network_util import get_hostname
 
@@ -27,6 +29,7 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
 
         self._last_scheduler_contact = time.time()
         self._start_timestamp_nanoseconds = 0
+        self._first_sent_at_nanoseconds = 0  # the first heartbeat since the last echo: a heartbeat sent again keeps it
         self._latency_microseconds = 0
         self._connected = False
 
@@ -52,17 +55,20 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
             detached=True,
         )
 
+    def notice_scheduler_activity(self) -> None:
+        self._last_scheduler_contact = time.time()
+
     async def on_heartbeat_echo(self, heartbeat: ClientHeartbeatEcho) -> None:
         if not self._connected:
             self._connected = True
 
-        self._last_scheduler_contact = time.time()
         if self._start_timestamp_nanoseconds == 0:
             # not handling echo if we didn't send out heartbeat
             return
 
-        self._latency_microseconds = int(((time.time_ns() - self._start_timestamp_nanoseconds) / 2) // 1_000)
+        self._latency_microseconds = int(((time.time_ns() - self._first_sent_at_nanoseconds) / 2) // 1_000)
         self._start_timestamp_nanoseconds = 0
+        self._first_sent_at_nanoseconds = 0
 
         if self._object_storage_address.done():
             return
@@ -85,14 +91,16 @@ class ClientHeartbeatManager(Looper, HeartbeatManager):
         # interrupt the kernel manually, so skip the local check in browser.
         if sys.platform != "emscripten":
             if time.time() - self._last_scheduler_contact > self._death_timeout_seconds:
-                raise TimeoutError(
-                    f"Timeout when connecting to scheduler {self._connector_external.address} "
-                    f"in {self._death_timeout_seconds} seconds"
+                raise DisconnectedError(
+                    f"scheduler {self._connector_external.address!r} did not answer for "
+                    f"{self._death_timeout_seconds} seconds"
                 )
 
-        if self._start_timestamp_nanoseconds != 0:
-            # already sent heartbeat, expecting heartbeat echo, so not sending
-            return
+        echo_waited_seconds = (time.time_ns() - self._start_timestamp_nanoseconds) / 1e9
+        if self._start_timestamp_nanoseconds != 0 and echo_waited_seconds < HEARTBEAT_ECHO_TIMEOUT_SECONDS:
+            return  # the scheduler has not echoed the last heartbeat yet
 
         await self.send_heartbeat()
         self._start_timestamp_nanoseconds = time.time_ns()
+        if self._first_sent_at_nanoseconds == 0:
+            self._first_sent_at_nanoseconds = self._start_timestamp_nanoseconds

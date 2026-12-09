@@ -1,6 +1,7 @@
 import asyncio
 import dataclasses
 import enum
+import logging
 from typing import Callable, Dict, Optional
 
 from scaler.io.mixins import AsyncConnector
@@ -10,6 +11,8 @@ from scaler.utility.metadata.task_flags import retrieve_task_flags_from_task
 from scaler.utility.mixins import Looper
 from scaler.utility.queues.stable_priority_queue import StablePriorityQueue
 from scaler.worker.agent.mixins import ProcessorManager, TaskManager
+
+logger = logging.getLogger(__name__)
 
 
 class _TaskState(enum.Enum):
@@ -114,8 +117,7 @@ class _TaskTable:
 
 
 class VanillaTaskManager(Looper, TaskManager):
-    def __init__(self, task_timeout_seconds: int, on_drained: Callable[[], None]) -> None:
-        self._task_timeout_seconds = task_timeout_seconds
+    def __init__(self, on_drained: Callable[[], None]) -> None:
         self._on_drained = on_drained
 
         self._tasks = _TaskTable()
@@ -128,6 +130,12 @@ class VanillaTaskManager(Looper, TaskManager):
         self._processor_manager = processor_manager
 
     async def on_task_new(self, task: Task) -> None:
+        held = self._tasks.get(task.taskId)
+        if held is not None:
+            # a scheduler that declared this worker dead takes it back as a new one, and sends its tasks again
+            logger.warning(f"the scheduler sent task_id={task.taskId.hex()} again, keeping it ({held.state.name})")
+            return
+
         entry = self._tasks.add(task, self.__get_task_priority(task))
 
         await self.__suspend_if_priority_is_higher(entry)
@@ -183,6 +191,9 @@ class VanillaTaskManager(Looper, TaskManager):
         await self._processor_manager.wait_until_can_accept_task()
 
         entry = await self._tasks.wait_for_next()
+        if not self._processor_manager.can_accept_task():
+            return  # the idle processor died, so the next call of the routine waits for the one that replaces it
+
         resume = entry.state == _TaskState.SUSPENDED
         self._tasks.set_state(entry, _TaskState.RUNNING)
 

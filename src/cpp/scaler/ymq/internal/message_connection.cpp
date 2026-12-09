@@ -62,7 +62,7 @@ bool MessageConnection::established() const noexcept
     return _state == State::Established;
 }
 
-void MessageConnection::connect(Client client) noexcept
+void MessageConnection::connect(Client client, unsigned int keepAliveDelaySeconds) noexcept
 {
     assert(!connected());
 
@@ -73,7 +73,7 @@ void MessageConnection::connect(Client client) noexcept
 
     // A socket option the platform refuses is not worth taking the process down for, so log it and carry on
     // with a connection that just cannot detect an idle peer going away.
-    if (auto result = _client->setKeepAlive(true, tcpKeepAliveDelaySeconds); !result.has_value()) {
+    if (auto result = _client->setKeepAlive(true, keepAliveDelaySeconds); !result.has_value()) {
         _logger.log(
             Logger::LoggingLevel::warning,
             "Could not enable TCP keep-alive: ",
@@ -274,8 +274,10 @@ void MessageConnection::recvMagicNumber() noexcept
         const bool magicIsValid = std::memcmp(payload->data(), magicString.data(), magicString.size()) == 0;
 
         if (!magicIsValid) {
-            _logger.log(Logger::LoggingLevel::error, "Invalid YMQ magic string received");
-            onRemoteDisconnect(DisconnectReason::Aborted);
+            _logger.log(
+                Logger::LoggingLevel::error,
+                "Invalid YMQ magic string received: the remote end runs another YMQ version, or another protocol");
+            onRemoteDisconnect(DisconnectReason::ProtocolMismatch);
             return;
         }
 
@@ -297,12 +299,12 @@ void MessageConnection::recvMessage() noexcept
             assert(connected());
 
             if (!established()) {
-                // First message received is the remote identity
+                // First message received is the remote identity. A mismatch resets this connection, and this callback.
                 onRemoteIdentity(std::move(messagePayload));
-            } else {
-                _onRecvMessageCallback(std::move(messagePayload));
+                return;
             }
 
+            _onRecvMessageCallback(std::move(messagePayload));
             recvMessage();  // next message
         });
     });
@@ -424,13 +426,15 @@ void MessageConnection::onRemoteIdentity(std::unique_ptr<Bytes> payload) noexcep
             ") does not match previously known identity (",
             *_remoteIdentity,
             ")");
-        onRemoteDisconnect(DisconnectReason::Aborted);
+        onRemoteDisconnect(DisconnectReason::IdentityMismatch);
         return;
     }
 
     _remoteIdentity = std::move(receivedIdentity);
     _state          = State::Established;
     _onRemoteIdentityCallback(*_remoteIdentity);
+
+    recvMessage();  // next message
 }
 
 void MessageConnection::onRemoteDisconnect(MessageConnection::DisconnectReason reason) noexcept
@@ -439,7 +443,7 @@ void MessageConnection::onRemoteDisconnect(MessageConnection::DisconnectReason r
 
     *_writeCancelError = Error::ErrorCode::ConnectionLost;
 
-    if (reason == DisconnectReason::Disconnected) {
+    if (reason == DisconnectReason::Disconnected || reason == DisconnectReason::IdentityMismatch) {
         shutdownClient();
     }
 

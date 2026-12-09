@@ -11,6 +11,7 @@ from scaler.worker_manager.local_process import (
 )
 from scaler.worker_manager.mixins import UnitHandle, UnitProvisioner
 from scaler.worker_manager.runner import WorkerManagerRunner
+from scaler.worker_manager.unit_controller import UnitController
 
 logger = logging.getLogger(__name__)
 
@@ -26,7 +27,6 @@ class NativeWorkerProvisioner(UnitProvisioner):
         self._task_queue_size = config.worker_config.per_worker_task_queue_size
         self._max_task_concurrency = config.worker_manager_config.max_task_concurrency
         self._heartbeat_interval_seconds = config.worker_config.heartbeat_interval_seconds
-        self._task_timeout_seconds = config.worker_config.task_timeout_seconds
         self._death_timeout_seconds = config.worker_config.death_timeout_seconds
         self._garbage_collect_interval_seconds = config.worker_config.garbage_collect_interval_seconds
         self._trim_memory_threshold_bytes = config.worker_config.trim_memory_threshold_bytes
@@ -49,7 +49,6 @@ class NativeWorkerProvisioner(UnitProvisioner):
             io_threads=self._io_threads,
             task_queue_size=self._task_queue_size,
             heartbeat_interval_seconds=self._heartbeat_interval_seconds,
-            task_timeout_seconds=self._task_timeout_seconds,
             death_timeout_seconds=self._death_timeout_seconds,
             garbage_collect_interval_seconds=self._garbage_collect_interval_seconds,
             trim_memory_threshold_bytes=self._trim_memory_threshold_bytes,
@@ -73,6 +72,10 @@ class NativeWorkerProvisioner(UnitProvisioner):
         assert isinstance(handle, Worker)
         await stop_local_process(handle)
         logger.info(f"stopped native worker {handle.identity!r}")
+
+    def has_unit_exited(self, handle: UnitHandle) -> bool:
+        assert isinstance(handle, Worker)
+        return not handle.is_alive()
 
     def max_units(self) -> int:
         return self._max_task_concurrency
@@ -100,8 +103,11 @@ class NativeWorkerManager:
             name="worker_manager_native",
             worker_manager_config=self._config.worker_manager_config,
             heartbeat_interval_seconds=self._config.worker_config.heartbeat_interval_seconds,
-            capabilities=self._config.worker_config.per_worker_capabilities.capabilities,
-            create_provisioner=lambda children_address: NativeWorkerProvisioner(self._config, children_address),
+            create_fleet_controller=lambda children_address: UnitController(
+                NativeWorkerProvisioner(self._config, children_address),
+                self._config.worker_config.per_worker_capabilities.capabilities,
+                self._config.worker_manager_config,
+            ),
             children_address=local_children_address(self._config.worker_manager_config),
             io_threads=self._config.worker_config.io_threads,
             security_config=self._config.security,

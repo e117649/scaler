@@ -13,7 +13,7 @@ After installing ``opengris-scaler``, the following CLI commands are available:
    * - :ref:`scaler_scheduler <cmd-scaler-scheduler>`
      - Start only the scheduler process (connects to an existing object storage server).
    * - :ref:`scaler_worker_manager <cmd-scaler-worker-manager>`
-     - Start one worker manager using a subcommand (``baremetal_native``, ``symphony``, ``aws_raw_ecs``, ``aws_hpc``, ``orb_aws_ec2``).
+     - Start one worker manager using a subcommand (``baremetal_native``, ``symphony``, ``aws_raw_ecs``, ``aws_hpc``, ``orb_aws_ec2``, ``aws_eks``).
    * - :ref:`scaler_object_storage_server <cmd-scaler-object-storage-server>`
      - Start only the object storage server.
    * - :ref:`scaler_top <cmd-scaler-top>`
@@ -28,8 +28,10 @@ Command Arguments/Config Conventions
 All commands support either command line or ``--config <toml config>``/``-c <toml config>``. In practice, most deployments use TOML files.
 
 - Precedence: ``Command-line flags > TOML settings > built-in defaults``.
+- A config file can hold every argument of a command, also the required ones.
 - Key naming: long CLI flags converted to snake case (for example, ``--max-task-concurrency`` -> ``max_task_concurrency``).
-- Unified launcher: ``scaler`` reads ``[scheduler]``, ``[[worker_manager]]``, ``[object_storage_server]``, ``[top]``, and ``[gui]`` sections.
+- A command ignores a key or a section that it does not know, and prints a warning with the name that comes closest.
+- Unified launcher: ``scaler`` reads the ``[object_storage_server]``, ``[scheduler]``, ``[[worker_manager]]``, and ``[gui]`` sections.
 
 .. list-table:: Command to TOML mapping
    :header-rows: 1
@@ -54,6 +56,8 @@ All commands support either command line or ``--config <toml config>``/``-c <tom
      - ``[[worker_manager]]`` + ``type = "aws_hpc"``
    * - ``scaler_worker_manager orb_aws_ec2``
      - ``[[worker_manager]]`` + ``type = "orb_aws_ec2"``
+   * - ``scaler_worker_manager aws_eks``
+     - ``[[worker_manager]]`` + ``type = "aws_eks"``
 
 
 .. _cmd-scaler:
@@ -222,7 +226,7 @@ Scheduler examples
 
         .. code-block:: bash
 
-            scaler_scheduler --config scheduler.toml tcp://127.0.0.1:6378
+            scaler_scheduler --config scheduler.toml
 
     .. group-tab:: command line
 
@@ -262,14 +266,10 @@ Scheduler arguments
      - No
      - Auto from bind address
      - Monitor endpoint, defaults to ``bind_address.port + 2``, or port 0 when the scheduler binds port 0.
-   * - ``-p``, ``--protected``
+   * - ``-p``, ``--protected``, ``--no-protected``
      - No
-     - ``False``
+     - ``True``
      - Protect scheduler/workers from client shutdown requests.
-   * - ``-mt``, ``--max-number-of-tasks-waiting``
-     - No
-     - ``-1``
-     - Max queued tasks while workers are saturated (``-1`` means unlimited).
    * - ``-ct``, ``--client-timeout-seconds``
      - No
      - ``60``
@@ -278,10 +278,6 @@ Scheduler arguments
      - No
      - ``60``
      - Worker heartbeat timeout.
-   * - ``-ot``, ``--object-retention-seconds``
-     - No
-     - ``60``
-     - Object retention timeout.
    * - ``-ls``, ``--load-balance-seconds``
      - No
      - ``1``
@@ -363,11 +359,13 @@ Scheduler behavior notes
 Protected mode
 ^^^^^^^^^^^^^^
 
-When ``--protected`` is enabled, client shutdown requests cannot stop the scheduler and workers.
+The scheduler is protected by default: :py:func:`~Client.shutdown()` raises ``ValueError``, and only disconnects the client that called it.
+
+With ``--no-protected``, or ``protected = false`` in ``[scheduler]``, every client can stop the scheduler and the workers.
 
 .. code-block:: bash
 
-    scaler_scheduler tcp://127.0.0.1:8516 --object-storage-address tcp://127.0.0.1:8517 --protected
+    scaler_scheduler tcp://127.0.0.1:8516 --object-storage-address tcp://127.0.0.1:8517 --no-protected
 
 .. _object-storage-addresses:
 
@@ -423,6 +421,7 @@ Available subcommands:
 - ``aws_raw_ecs``
 - ``aws_hpc``
 - ``orb_aws_ec2``
+- ``aws_eks``
 
 When ``--config``/``-c`` is supplied, ``scaler_worker_manager`` reads the ``[[worker_manager]]``
 array from the TOML file and picks the entry whose ``type`` field matches the subcommand.
@@ -459,20 +458,29 @@ Arguments (shared by all subcommands)
      - No
      - ``os.cpu_count() or 1``
      - Max workers/jobs (``-1`` means no limit where supported).
+   * - ``-sdc``, ``--scale-down-cooldown-seconds``
+     - No
+     - ``30``
+     - Seconds a scale-down must be requested for before the worker manager honors it, to avoid flapping under intermittent load. ``0`` disables the cooldown.
    * - ``-drt``, ``--drain-timeout-seconds``
      - No
      - ``-1``
      - Seconds a unit may take to finish its running tasks after it is told to drain, before it is destroyed by force. ``0`` ends a drain at once: the worker manager starts to destroy the unit within a second; ``-1`` lets a drain run until the running tasks finish.
    * - ``-uts``, ``--unit-timeout-seconds``
      - No
-     - ``60``
+     - ``600``
      - Seconds a unit may go without a heartbeat before the worker manager counts it as lost, destroys it by force, and replaces it.
+       Also how long the worker manager keeps its units without a message from its parent before it drains them and exits.
    * - ``-usts``, ``--unit-startup-timeout-seconds``
      - No
      - ``600``
      - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``: seconds a unit may take to send its first heartbeat before the worker manager counts it as lost.
+   * - ``--liveness-file``
+     - No
+     - ``None``
+     - File the worker manager touches every heartbeat interval, for a liveness probe: a file that stops changing means the worker manager hangs. See :doc:`worker_managers/common_parameters`.
    * - ``-ca``, ``--children-address``
-     - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``
+     - Only for ``orb_aws_ec2``, ``aws_raw_ecs``, ``oci_raw``, ``aws_eks``
      - ``127.0.0.1`` on port 0
      - Address the worker manager binds for its units to dial. Must be reachable from provisioned resources.
        On port 0, the units dial the port the OS picked.
@@ -494,10 +502,6 @@ Arguments (shared by all subcommands)
      - No
      - ``2``
      - Worker heartbeat interval.
-   * - ``-tts``, ``--task-timeout-seconds``
-     - No
-     - ``0``
-     - Task timeout (``0`` means no timeout).
    * - ``-dts``, ``--death-timeout-seconds``
      - No
      - ``300``
@@ -939,6 +943,123 @@ ORB (Open Resource Broker) worker manager — dynamically provisions workers on 
 
 For full details, see :doc:`worker_managers/orb_aws_ec2/index`.
 
+Subcommand: ``aws_eks``
+~~~~~~~~~~~~~~~~~~~~~~~
+
+.. _cmd-aws-eks:
+
+EKS worker manager: runs each unit as a pod of a Deployment in an EKS cluster. See :doc:`worker_managers/aws_eks`.
+
+.. code-block:: bash
+
+    scaler_worker_manager aws_eks [options] <scheduler_address>
+
+.. tabs::
+
+    .. group-tab:: config.toml
+
+        .. code-block:: toml
+
+            [[worker_manager]]
+            type = "aws_eks"
+            scheduler_address = "tcp://127.0.0.1:6378"
+            worker_manager_id = "prod"
+            children_address = "tcp://0.0.0.0:6380"
+            eks_cluster = "my-cluster"
+            namespace = "scaler"
+            deployment_annotation = "scaler/worker-manager=prod"
+
+        Run command:
+
+        .. code-block:: bash
+
+            scaler config.toml
+
+    .. group-tab:: command line
+
+        .. code-block:: bash
+
+            scaler_worker_manager aws_eks tcp://127.0.0.1:6378 \
+                --worker-manager-id prod \
+                --children-address tcp://0.0.0.0:6380 \
+                --eks-cluster my-cluster \
+                --namespace scaler \
+                --deployment-annotation scaler/worker-manager=prod
+
+.. list-table::
+   :header-rows: 1
+
+   * - Argument
+     - Required
+     - Default
+     - Description
+   * - ``--eks-cluster``
+     - No
+     - The only cluster of ``--aws-region``
+     - Name of the EKS cluster whose Deployments run the units. Without it, the region must have exactly one cluster.
+   * - ``--deployment-annotation``
+     - Yes
+     - -
+     - ``KEY=VALUE``: the Deployments of the namespace whose annotation ``KEY`` has this ``VALUE`` run the units.
+   * - ``--aws-region``
+     - No
+     - ``us-east-1``
+     - AWS region of the EKS cluster.
+   * - ``--namespace``
+     - No
+     - ``default``
+     - Kubernetes namespace of the Deployments.
+   * - ``--unit-kind``
+     - No
+     - ``replica``
+     - ``replica``: a unit is a replica of a Deployment, whose replica count the worker manager sets.
+       ``job``: a unit is a Job that the worker manager makes from the pod template of a Deployment.
+   * - ``--capabilities-annotation``
+     - No
+     - ``scaler/capabilities``
+     - Deployment annotation with the capabilities of the workers of each unit, in the format of ``--per-worker-capabilities``.
+   * - ``--workers-per-unit-annotation``
+     - No
+     - ``scaler/workers-per-unit``
+     - Deployment annotation with the number of workers that each unit runs.
+   * - ``--max-units-annotation``
+     - No
+     - ``scaler/max-units``
+     - Deployment annotation with the most units of it that run at once, at least 0. A Deployment without it has no cap but ``--max-task-concurrency``.
+   * - ``--scale-down-hysteresis-annotation``
+     - No
+     - ``scaler/scale-down-hysteresis-units``
+     - Deployment annotation with the fraction of a unit that the units left after a scale-down must have to spare.
+   * - ``--aws-access-key-id``
+     - No
+     - ``None``
+     - AWS access key id. Without a key or a command, boto3 finds the credentials.
+   * - ``--aws-secret-access-key``
+     - No
+     - ``None``
+     - AWS secret access key, with ``--aws-access-key-id``.
+   * - ``--aws-session-token``
+     - No
+     - ``None``
+     - AWS session token of temporary credentials, with ``--aws-access-key-id``.
+   * - ``--aws-credentials-command``
+     - No
+     - ``None``
+     - Command that prints AWS credentials as JSON in the ``credential_process`` format of the AWS CLI.
+       It runs again before the credentials expire and when the cluster answers 401 or 403.
+   * - ``--https-proxy``
+     - No
+     - ``HTTPS_PROXY``
+     - Proxy for EKS and for the API server of the cluster, such as ``http://proxy:3128``.
+       boto3 fetches its own credentials through the proxy of the environment variables.
+   * - ``--no-proxy``
+     - No
+     - ``NO_PROXY``
+     - Comma-separated hosts that bypass ``--https-proxy``.
+
+The worker options, such as ``--worker-scheduler-address``, ``--object-storage-address`` and ``--drain-timeout-seconds``, are refused: the start command of the pods takes them.
+Only ``--heartbeat-interval-seconds``, ``--io-threads`` and ``--event-loop`` are taken, as the EKS worker manager uses them itself.
+
 
 .. _cmd-scaler-object-storage-server:
 
@@ -967,7 +1088,7 @@ Object storage examples
 
         .. code-block:: bash
 
-            scaler_object_storage_server --config object_storage.toml tcp://127.0.0.1:6379
+            scaler_object_storage_server --config object_storage.toml
 
     .. group-tab:: command line
 
@@ -1021,7 +1142,7 @@ Top examples
 
         .. code-block:: bash
 
-            scaler_top --config top.toml tcp://127.0.0.1:6380
+            scaler_top --config top.toml
 
     .. group-tab:: command line
 
@@ -1082,7 +1203,7 @@ UI examples
 
         .. code-block:: bash
 
-            scaler_gui --config gui.toml tcp://127.0.0.1:6380
+            scaler_gui --config gui.toml
 
     .. group-tab:: command line
 
